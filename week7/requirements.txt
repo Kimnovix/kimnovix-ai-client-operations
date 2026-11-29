@@ -1,0 +1,6 @@
+# Minimum versions required by weekly_livestock_core.py and weekly_livestock_digest.py
+# (openpyxl reads and writes .xlsx workbooks; pure Python, no compiler needed).
+# Capped below the next major version so a client reinstall never pulls a breaking release.
+anthropic>=2.0.0,<3.0.0
+python-dotenv>=1.0.0,<2.0.0
+openpyxl>=3.1.0,<4.0.0

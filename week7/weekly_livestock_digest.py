@@ -1,8 +1,8 @@
 """
 Week 7 - Day 33: Weekly Livestock Digest (Email, Config, Scheduling & Tests)
 ----------------------------------------------------------------------------
-Wraps `week7/weekly_livestock_core.py` without re-implementing CSV loading or
-KPI calculations:
+Wraps `week7/weekly_livestock_core.py` without re-implementing CSV/Excel loading
+or KPI calculations:
   1. Loads client settings and alert thresholds from `config.env` (UTF-8, BOM,
      UTF-16, or Windows-1252) with plain-English validation.
   2. Builds a multipart HTML + plain-text email strictly from `ReportResult.report`
@@ -82,6 +82,7 @@ EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 SECTION_CODE_PATTERN = re.compile(r"^[A-Z0-9_]{2,24}$")
 RESERVED_SECTION_CODES = {"FARM"}  # the core engine uses FARM for the farm-wide total
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+EXCEL_SHEET_BAD_CHARS = re.compile(r"[\[\]:*?/\\]")  # characters Excel forbids in tab names
 PLACEHOLDER_VALUES = {
     "",
     "your_key_here",
@@ -97,7 +98,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "CLIENT_NAME", "DATA_PATH", "SECTIONS", "MORTALITY_ALERT_PCT",
         "FEED_USE_WATCH_PCT", "FEED_PRICE_WATCH_PCT", "FEED_PRICE_MIN_KES", "FEED_PRICE_MAX_KES",
         "ANTHROPIC_API_KEY", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "SENDER_NAME",
-        "REPORT_RECIPIENTS", "SCHEDULE_TIME", "SMTP_HOST", "SMTP_PORT",
+        "REPORT_RECIPIENTS", "SCHEDULE_TIME", "SMTP_HOST", "SMTP_PORT", "EXCEL_SHEET",
     }
 )
 
@@ -124,6 +125,7 @@ class DigestConfig:
     smtp_host: str
     smtp_port: int
     warnings: Tuple[str, ...] = ()  # non-fatal notes, e.g. a misspelt setting name
+    excel_sheet: str = ""  # worksheet read from .xlsx files; blank = first worksheet
 
     @property
     def schedule_time_str(self) -> str:
@@ -390,9 +392,25 @@ def load_and_validate_config(
     for p in data_paths:
         if not p.exists():
             errors.append(
-                f"DATA_PATH '{p}' does not exist. Point it at the daily CSV file or the folder "
-                "the farm clerk saves CSVs into."
+                f"DATA_PATH '{p}' does not exist. Point it at the daily Excel (.xlsx) or CSV file, "
+                "or the folder the farm clerk saves them into."
             )
+        elif p.is_file() and p.suffix.lower() in core.OLD_EXCEL_SUFFIXES:
+            errors.append(
+                f"DATA_PATH '{p.name}' is an older Excel format. Open it in Excel, Save As "
+                "'Excel Workbook (*.xlsx)', and point DATA_PATH at the new file."
+            )
+
+    # EXCEL_SHEET (optional; blank = first worksheet of every .xlsx file)
+    excel_sheet = get_str("EXCEL_SHEET")
+    if excel_sheet and (
+        len(excel_sheet) > 31 or EXCEL_SHEET_BAD_CHARS.search(excel_sheet) or CONTROL_CHARS.search(excel_sheet)
+    ):
+        errors.append(
+            f"EXCEL_SHEET ('{excel_sheet}') is not a valid Excel sheet name (31 characters at most, "
+            "none of [ ] : * ? / \\). Copy the tab name exactly, or leave it blank for the first sheet."
+        )
+        excel_sheet = ""
 
     # SECTIONS
     sections_raw = get_str("SECTIONS", ",".join(core.SECTIONS))
@@ -571,6 +589,7 @@ def load_and_validate_config(
         smtp_host=_strip_header_breaks(smtp_host),
         smtp_port=smtp_port,
         warnings=tuple(warnings),
+        excel_sheet=excel_sheet,
     )
 
 
@@ -586,6 +605,7 @@ def apply_core_config(cfg: DigestConfig) -> Iterator[None]:
         "FEED_PRICE_MIN_KES": core.FEED_PRICE_MIN_KES,
         "FEED_PRICE_MAX_KES": core.FEED_PRICE_MAX_KES,
         "SYSTEM_PROMPT": core.SYSTEM_PROMPT,
+        "EXCEL_SHEET": core.EXCEL_SHEET,
     }
     try:
         core.SYSTEM_PROMPT = saved["SYSTEM_PROMPT"].replace(saved["CLIENT_NAME"], cfg.client_name)
@@ -596,6 +616,7 @@ def apply_core_config(cfg: DigestConfig) -> Iterator[None]:
         core.FEED_PRICE_WATCH_PCT = cfg.feed_price_watch_pct
         core.FEED_PRICE_MIN_KES = cfg.feed_price_min_kes
         core.FEED_PRICE_MAX_KES = cfg.feed_price_max_kes
+        core.EXCEL_SHEET = cfg.excel_sheet or None
         yield
     finally:
         for attr, value in saved.items():
@@ -625,7 +646,7 @@ def _build_plain_body(result: ReportResult, client_name: str) -> str:
             f"{client_name} - Weekly Production & Feed Cost Digest ({rep.iso_week})\n"
             f"Reporting Week: {rep.week_start.isoformat()} to {rep.week_end.isoformat()}\n\n"
             f"No daily operations records were found for week {rep.iso_week}.\n"
-            "Action needed: confirm the farm clerk saved last week's daily CSV into the "
+            "Action needed: confirm the farm clerk saved last week's daily records (Excel or CSV) into the "
             "configured DATA_PATH folder. The scheduled task checks again every 30 minutes "
             "for 4 hours and at each login, and sends the full digest as soon as the rows arrive."
         )
@@ -690,7 +711,7 @@ def _build_html_body(result: ReportResult, client_name: str, sections: Sequence[
             f"<p style=\"margin:4px 0 0;font-size:13px;\">Week {html.escape(rep.iso_week)} ({week_range})</p></div>"
             "<div style=\"padding:20px 22px;font-size:14px;line-height:1.5;color:#111827;\">"
             f"<p>No valid daily operations rows were found for week <strong>{html.escape(rep.iso_week)}</strong>.</p>"
-            "<p>Please confirm the clerk saved last week's daily CSV in the configured folder. "
+            "<p>Please confirm the clerk saved last week's daily records (Excel or CSV) in the configured folder. "
             "The scheduled task checks again every 30 minutes for 4 hours and at each login, and sends "
             "the full digest as soon as the rows arrive.</p>"
             "</div></div></body></html>"
@@ -765,7 +786,7 @@ def _build_html_body(result: ReportResult, client_name: str, sections: Sequence[
         '<div style="font-weight:700;font-size:13px;color:#374151;">Data Quality Notes</div>'
         f"{dq_html}</div>"
         '<p style="margin:16px 0 0;font-size:11px;color:#6b7280;">'
-        "KPI tables are computed deterministically from daily farm CSV records. "
+        "KPI tables are computed deterministically from daily farm records (Excel or CSV). "
         "Any mortality alert requires immediate review by the farm veterinarian.</p>"
         "</div></div></body></html>"
     )
@@ -1047,7 +1068,7 @@ def run_digest(
                     iso_week=iso_week,
                     message=(
                         f"The no-data notice for {iso_week} was already sent and there are still no rows. "
-                        "The full digest goes out on the next run after the CSV is saved."
+                        "The full digest goes out on the next run after the daily records are saved."
                     ),
                 )
 
@@ -1960,7 +1981,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--csv", type=Path, nargs="+", default=None,
-        help="Override DATA_PATH from config.env with one or more CSV files/folders.",
+        help="Override DATA_PATH from config.env with one or more CSV/.xlsx files or folders.",
     )
     parser.add_argument(
         "--to", type=str, default=None,
@@ -2017,6 +2038,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[OK] Configuration valid for '{cfg.client_name}'.")
         print(f"     Sections   : {', '.join(cfg.sections)}")
         print(f"     Data Path  : {', '.join(str(p) for p in cfg.data_paths)}")
+        print(f"     Excel Sheet: {cfg.excel_sheet or '(first worksheet)'}")
         print(f"     Recipients : {len(cfg.recipients)} manager(s)")
         print(f"     Schedule   : Mondays at {cfg.schedule_time_str} EAT")
         return 0

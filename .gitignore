@@ -88,3 +88,10 @@ week7/digest.log.*
 week7/digest_state.json
 week7/digest.lock
 week7/digest_preview*.html
+
+# Week 7 Day 34 delivery package (build output, client venv, walkthrough video and invoices; package_delivery.py and the client README stay tracked)
+week7/delivery_build/
+week7/venv/
+week7/*.zip
+week7/*.mp4
+week7/invoice*.pdf

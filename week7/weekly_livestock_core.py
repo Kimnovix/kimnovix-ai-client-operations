@@ -19,12 +19,16 @@ Core feature only (Day 32 scope):
      depends on Claude.
 
 Email delivery, HTML layout, config.env and Task Scheduler come on Days 33-34.
+Day 34 adds native Excel input: .xlsx files (or folders mixing .xlsx and .csv)
+load through load_excel_file(), which turns Excel cells into the same text a
+CSV holds and reuses the one row-validation pipeline (_validate_rows).
 
 Run from the repository root (Python 3.13 venv):
     python week7\\weekly_livestock_core.py --self-test
     python week7\\weekly_livestock_core.py --week-ending 2026-11-22 --dry-run
     python week7\\weekly_livestock_core.py --week-ending 2026-11-22
     python week7\\weekly_livestock_core.py --csv D:\\FarmData --show-json
+    python week7\\weekly_livestock_core.py --csv D:\\FarmData\\ops.xlsx --sheet Daily --dry-run
 """
 
 import argparse
@@ -51,6 +55,10 @@ ROOT_DIR = BASE_DIR.parent
 load_dotenv(ROOT_DIR / ".env")
 
 DEFAULT_CSV_PATH = BASE_DIR / "sample_weekly_operations.csv"
+EXCEL_SUFFIXES: Tuple[str, ...] = (".xlsx", ".xlsm")
+DATA_SUFFIXES: Tuple[str, ...] = (".csv",) + EXCEL_SUFFIXES
+OLD_EXCEL_SUFFIXES: Tuple[str, ...] = (".xls", ".xlsb")  # openpyxl cannot read these
+EXCEL_SHEET: Optional[str] = None  # config.env EXCEL_SHEET; None/blank = first worksheet
 CORE_LOG_PATH = BASE_DIR / "core.log"
 LOG_MAX_BYTES = 1_000_000
 
@@ -507,18 +515,63 @@ def _parse_date(raw: str) -> date:
     raise ValueError(f"date '{text}' is not YYYY-MM-DD or DD/MM/YYYY")
 
 
+def _is_excel_lock_file(path: Path) -> bool:
+    """Excel writes '~$Book.xlsx' next to an open workbook; it is never real data."""
+    return path.name.startswith("~$")
+
+
 def _expand_paths(paths: Sequence[Path]) -> List[Path]:
+    """Files to read: .csv and .xlsx/.xlsm (any case). Folders are scanned one level deep."""
     files: List[Path] = []
     for path in paths:
         if path.is_dir():
-            files.extend(sorted(p for p in path.iterdir() if p.is_file() and p.suffix.lower() == ".csv"))
+            for p in sorted(path.iterdir(), key=lambda item: item.name.lower()):
+                if not p.is_file() or _is_excel_lock_file(p):
+                    continue  # skip Excel's lock file while the clerk has a workbook open
+                suffix = p.suffix.lower()
+                if suffix in OLD_EXCEL_SUFFIXES:
+                    raise InputError(_old_excel_message(p))  # never drop a farm file silently
+                if suffix in DATA_SUFFIXES:
+                    files.append(p)
         elif path.is_file():
+            if _is_excel_lock_file(path):
+                raise InputError(
+                    f"'{path.name}' is Excel's temporary lock file, not the workbook. "
+                    f"Point DATA_PATH at '{path.name[2:]}' instead."
+                )
+            if path.suffix.lower() in OLD_EXCEL_SUFFIXES:
+                raise InputError(_old_excel_message(path))
             files.append(path)
         else:
-            raise InputError(f"CSV file or folder not found: '{path}'")
+            raise InputError(f"Data file or folder not found: '{path}'")
     if not files and paths:
-        raise InputError(f"No .csv files found in: {', '.join(str(p) for p in paths)}")
+        raise InputError(
+            f"No .csv or .xlsx files found in: {', '.join(str(p) for p in paths)}"
+        )
     return files
+
+
+def _old_excel_message(path: Path) -> str:
+    return (
+        f"'{path.name}' is an older Excel format this tool cannot read. Open it in Excel, "
+        "choose File > Save As > 'Excel Workbook (*.xlsx)', and use the new .xlsx file."
+    )
+
+
+def _index_header(header: Sequence[str], file_name: str) -> Dict[str, int]:
+    """Map normalised column names to positions; InputError when a required column is missing."""
+    index: Dict[str, int] = {}
+    for position, name in enumerate(header):
+        key = _normalize_header(name)
+        if key and key not in index:
+            index[key] = position
+    missing = [col for col in REQUIRED_COLUMNS if col not in index]
+    if missing:
+        raise InputError(
+            f"'{file_name}' is missing required column(s): {', '.join(missing)}. "
+            f"The header row must be: {','.join(CSV_COLUMNS)}"
+        )
+    return index
 
 
 def load_csv_file(csv_path: Path, today: date) -> Tuple[List[DailyRow], List[DataIssue]]:
@@ -543,24 +596,24 @@ def load_csv_file(csv_path: Path, today: date) -> Tuple[List[DailyRow], List[Dat
     if header is None:
         return [], []
 
-    index: Dict[str, int] = {}
-    for position, name in enumerate(header):
-        key = _normalize_header(name)
-        if key and key not in index:
-            index[key] = position
-    missing = [col for col in REQUIRED_COLUMNS if col not in index]
-    if missing:
-        raise InputError(
-            f"'{csv_path.name}' is missing required column(s): {', '.join(missing)}. "
-            f"The header row must be: {','.join(CSV_COLUMNS)}"
-        )
+    index = _index_header(header, csv_path.name)
+    numbered = ((reader.line_num, cells) for cells in reader)
+    return _validate_rows(csv_path.name, index, numbered, today)
 
-    source = csv_path.name
+
+def _validate_rows(
+    source: str,
+    index: Dict[str, int],
+    numbered_rows: Iterable[Tuple[int, Sequence[str]]],
+    today: date,
+    forced_rejects: Optional[Dict[int, str]] = None,
+) -> Tuple[List[DailyRow], List[DataIssue]]:
+    """The one row-validation pipeline shared by CSV and Excel input (cells arrive as text)."""
     rows: List[DailyRow] = []
     rejected: List[DataIssue] = []
+    forced = forced_rejects or {}
 
-    for cells in reader:
-        line_no = reader.line_num
+    for line_no, cells in numbered_rows:
         if not any(cell.strip() for cell in cells):
             continue  # blank lines and Excel's ';;;;;' rows
 
@@ -570,6 +623,12 @@ def load_csv_file(csv_path: Path, today: date) -> Tuple[List[DailyRow], List[Dat
 
         row_day: Optional[date] = None
         try:
+            if line_no in forced:
+                try:
+                    row_day = _parse_date(cell("date"))
+                except ValueError:
+                    row_day = None
+                raise ValueError(forced[line_no])
             row_day = _parse_date(cell("date"))
             section = " ".join(cell("section").split()).upper()
             if not section:
@@ -605,12 +664,187 @@ def load_csv_file(csv_path: Path, today: date) -> Tuple[List[DailyRow], List[Dat
     return rows, rejected
 
 
+# --------------------------------------------------------------------------- #
+# Part 1b: Excel (.xlsx) loader. Turns native cells into the same text the CSV
+# reader produces, then hands them to _validate_rows: no second set of rules.
+# --------------------------------------------------------------------------- #
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # old .xls, and password-protected .xlsx
+_ENCRYPTION_MARKER = "EncryptionInfo".encode("utf-16-le")
+_FLOAT_NOISE = Decimal("0.000000001")  # 9 dp: 232.49999999999997 -> 232.5, 240.00000000001 -> 240
+
+
+def _float_text(value: float) -> str:
+    """Excel stores numbers as binary floats; trim the noise before Decimal sees them."""
+    try:
+        cleaned = Decimal(repr(value)).quantize(_FLOAT_NOISE, rounding=ROUND_HALF_UP).normalize()
+    except InvalidOperation:  # nan, inf, or too large for 9 dp: let validation reject it
+        return repr(value)
+    return format(cleaned, "f")
+
+
+def _excel_cell_text(value: object) -> str:
+    """Native Excel value -> the text a CSV export of the same cell would hold."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):  # bool is an int subclass; TRUE is not a headcount
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _float_text(value)
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    return str(value)
+
+
+def _open_workbook(xlsx_path: Path, *, data_only: bool):
+    """openpyxl workbook in read-only mode, with every failure turned into plain English."""
+    try:
+        import openpyxl
+    except ImportError as err:
+        raise InputError(
+            "Excel support needs the 'openpyxl' package. Double-click run.bat to install it, "
+            "or run: python -m pip install -r requirements.txt"
+        ) from err
+    try:
+        return openpyxl.load_workbook(xlsx_path, read_only=True, data_only=data_only)
+    except PermissionError as err:
+        raise InputError(
+            f"'{xlsx_path.name}' is locked by another program. Close it in Excel (or wait for "
+            "Google Drive/OneDrive to finish syncing) and run again."
+        ) from err
+    except OSError as err:
+        raise InputError(f"Could not read '{xlsx_path}': {err}") from err
+    except Exception as err:  # noqa: BLE001 - zipfile, XML and openpyxl errors all mean "damaged"
+        raise InputError(
+            f"'{xlsx_path.name}' could not be opened as an Excel workbook; it may be damaged or "
+            "only half-downloaded. Open it in Excel, check the data, and Save As .xlsx again."
+        ) from err
+
+
+def _pick_sheet(wb, xlsx_path: Path, sheet_name: Optional[str]):
+    sheets = list(wb.worksheets)  # worksheets only; chart sheets hold no rows
+    if not sheets:
+        raise InputError(f"'{xlsx_path.name}' has no worksheets.")
+    wanted = (sheet_name or "").strip()
+    if not wanted:
+        return sheets[0]
+    for ws in sheets:
+        if ws.title == wanted:
+            return ws
+    for ws in sheets:
+        if ws.title.strip().lower() == wanted.lower():
+            return ws
+    raise InputError(
+        f"'{xlsx_path.name}' has no sheet named '{wanted}'. Sheets found: "
+        f"{', '.join(repr(ws.title) for ws in sheets)}. Fix EXCEL_SHEET in config.env "
+        "(leave it blank to use the first sheet)."
+    )
+
+
+def load_excel_file(
+    xlsx_path: Path, today: date, sheet_name: Optional[str] = None
+) -> Tuple[List[DailyRow], List[DataIssue]]:
+    """
+    Read one .xlsx sheet (default: EXCEL_SHEET, else the first worksheet). Returns
+    (valid rows, rejected rows) exactly like load_csv_file. The workbook is always
+    closed, so Windows never keeps the clerk's file locked after a run.
+    """
+    try:
+        head = xlsx_path.read_bytes()
+    except PermissionError as err:
+        raise InputError(
+            f"'{xlsx_path.name}' is locked by another program. Close it in Excel and run again."
+        ) from err
+    except OSError as err:
+        raise InputError(f"Could not read '{xlsx_path}': {err}") from err
+    if not head.strip():
+        return [], []  # 0-byte file (e.g. a sync placeholder): same as an empty CSV
+    if head.startswith(_OLE2_MAGIC):
+        if _ENCRYPTION_MARKER in head:
+            raise InputError(
+                f"'{xlsx_path.name}' is password-protected. Open it in Excel, remove the password "
+                "(File > Info > Protect Workbook > Encrypt with Password, clear it), save, and run again."
+            )
+        raise InputError(_old_excel_message(xlsx_path))  # an old .xls renamed to .xlsx
+
+    wanted = sheet_name if sheet_name is not None else EXCEL_SHEET
+    wb = _open_workbook(xlsx_path, data_only=True)
+    try:
+        ws = _pick_sheet(wb, xlsx_path, wanted)
+        title = ws.title
+        raw_rows = [
+            (row_no, [_excel_cell_text(v) for v in values])
+            for row_no, values in enumerate(ws.iter_rows(values_only=True), start=1)
+        ]
+    except InputError:
+        raise
+    except Exception as err:  # noqa: BLE001 - a broken sheet XML part surfaces while streaming
+        raise InputError(
+            f"'{xlsx_path.name}' could not be read; it may be damaged. Open it in Excel and Save As .xlsx again."
+        ) from err
+    finally:
+        wb.close()
+
+    header_at = next((i for i, (_n, cells) in enumerate(raw_rows) if any(c.strip() for c in cells)), None)
+    if header_at is None:
+        return [], []
+    index = _index_header(raw_rows[header_at][1], xlsx_path.name)
+    body = raw_rows[header_at + 1:]
+
+    # A formula saved by a script (never opened in Excel) has no cached result, so
+    # data_only=True gives None. Only when a required cell is empty in a non-blank
+    # row do we reopen with formulas visible to tell "blank" from "unsaved formula".
+    gaps = {
+        row_no: [col for col in REQUIRED_COLUMNS if index[col] >= len(cells) or not cells[index[col]].strip()]
+        for row_no, cells in body
+        if any(c.strip() for c in cells)
+    }
+    gaps = {row_no: cols for row_no, cols in gaps.items() if cols}
+    forced: Dict[int, str] = {}
+    if gaps:
+        wb_f = _open_workbook(xlsx_path, data_only=False)
+        try:
+            ws_f = wb_f[title]
+            for row_no, values in enumerate(ws_f.iter_rows(values_only=True), start=1):
+                if row_no not in gaps:
+                    continue
+                formula_cols = [
+                    col for col in gaps[row_no]
+                    if index[col] < len(values)
+                    and isinstance(values[index[col]], str)
+                    and values[index[col]].startswith("=")
+                ]
+                if formula_cols:
+                    forced[row_no] = (
+                        f"{', '.join(formula_cols)} is a formula with no saved result; open the "
+                        "file in Excel and press Save"
+                    )
+        except Exception:  # noqa: BLE001 - the plain "is blank" reason still applies
+            forced = {}
+        finally:
+            wb_f.close()
+
+    return _validate_rows(xlsx_path.name, index, body, today, forced)
+
+
+def load_data_file(path: Path, today: date) -> Tuple[List[DailyRow], List[DataIssue]]:
+    """Route one file to the right reader by its extension (case-insensitive)."""
+    if path.suffix.lower() in EXCEL_SUFFIXES:
+        return load_excel_file(path, today)
+    return load_csv_file(path, today)
+
+
 def load_operations(paths: Sequence[Path], today: date) -> LoadResult:
-    """Merge every CSV, then exclude all copies of any duplicated date + section."""
+    """Merge every CSV and Excel file, then exclude all copies of any duplicated date + section."""
     result = LoadResult()
     candidates: List[DailyRow] = []
-    for csv_path in _expand_paths(paths):
-        rows, rejected = load_csv_file(csv_path, today)
+    for data_path in _expand_paths(paths):
+        rows, rejected = load_data_file(data_path, today)
         candidates.extend(rows)
         result.rejected.extend(rejected)
         result.files_read += 1
@@ -1571,7 +1805,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--csv", type=Path, nargs="+", default=[DEFAULT_CSV_PATH],
-        help="CSV file(s) or folder(s) to merge (default: week7/sample_weekly_operations.csv).",
+        help="CSV/Excel (.xlsx) file(s) or folder(s) to merge (default: week7/sample_weekly_operations.csv).",
+    )
+    parser.add_argument(
+        "--sheet", default=None,
+        help="Worksheet to read from .xlsx files (default: the first worksheet).",
     )
     parser.add_argument(
         "--week-ending", type=_sunday, default=None,
@@ -1589,6 +1827,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.self_test:
         return run_self_test()
 
+    global EXCEL_SHEET
+    if args.sheet is not None:
+        EXCEL_SHEET = args.sheet
     try:
         res = generate_weekly_report(
             [p.expanduser().resolve() for p in args.csv],

@@ -36,7 +36,7 @@ Domains covered:
 - **Legal, Procurement & Contract Intelligence:** a PDF and Word document Q&A tool that answers questions about supply contracts with page citations, exports a Word Q&A report, and indexes whole folders of PDFs.
 - **Marketing, Strategy & Agribusiness Research:** a three-step AI pipeline (research, summarize, format) that turns one topic, such as M-Pesa trends among Nairobi SMEs or Rift Valley farm financing, into a two-paragraph client brief, and never pays twice for a step that already finished.
 - **Agro-Vet Customer Support:** a 24/7 chat assistant for an Eldoret agro-vet and feed store that answers price, bulk discount, M-Pesa, delivery and returns questions in English, Swahili or Sheng from the shop's own documents, cites the file every fact came from, and sends sick-animal questions to the duty vet.
-- **Livestock Production Reporting (Week 7 client project):** a Monday 7:00 AM digest for a commercial breeding and grower unit that turns daily section headcount, mortality and feed-issue records into exact KPIs, week-on-week changes and threshold alerts, with a short management summary written from the checked numbers.
+- **Livestock Production Reporting (Week 7 client project):** a Monday 7:00 AM digest for a commercial breeding and grower unit that turns daily section headcount, mortality and feed-issue records (kept in Excel or CSV) into exact KPIs, week-on-week changes and threshold alerts, with a short management summary written from the checked numbers.
 - **Web Applications & Cloud Deployment:** Flask servers under Gunicorn on Render, CORS-enabled JSON endpoints, and asynchronous JavaScript (`fetch`) dashboards.
 
 ## Week 1: API Integrations & Automation
@@ -577,6 +577,18 @@ Week 7 builds one realistic client engagement end to end: the core engine on Day
   - **Privacy-safe files:** `week7/digest.log` and `week7/digest_state.json` hold only the ISO week, counts, status, model, tokens and KES API cost. No herd or feed figures, notes, email addresses or summary text.
   - **30-check offline self-test:** runs all 14 Day 32 core checks (counted, and the run fails if none ran) plus 16 digest checks, with real SMTP connections and real Anthropic clients blocked.
 
+- **`week7/package_delivery.py` + `week7/run.bat` + `week7/README.md` + `week7/requirements.txt` + `week7/.gitattributes` (Day 34: Documentation and Delivery, client setup guide, launcher and delivery ZIP):** packages the Day 32 core and Day 33 digest for the farm office PC without copying any loader, KPI, email or SMTP code.
+  - **Double-click launcher (`run.bat`):** runs from its own folder (`pushd "%~dp0"`, so spaces and network shares work), refuses to run from inside a ZIP preview, creates `config.env` from the example and opens it in Notepad on the first run, and catches the Notepad `config.env.txt` trap. It picks Python in a fixed order (`venv`, `.venv`, the developer environment, then a fresh private `venv` built from Python 3.13 if installed, else any Python 3.10+), installs packages with `python -m pip`, and repairs a half-finished install instead of crashing at the menu. Six menu options map one-to-one to real digest options: check settings, offline preview, send now, turn the Monday schedule on, status and recent log, turn the schedule off. Every failure ends on a plain-English screen that waits for a key press.
+  - **Line endings fixed at the source:** `week7/.gitattributes` keeps `*.bat` in Windows CRLF in Git, and the packager rewrites `run.bat` to CRLF again on every build, so a Linux checkout can never ship a launcher that `cmd.exe` misreads.
+  - **One-page client guide (`week7/README.md`):** plain setup steps (unblock, extract, fill in `config.env`, check, preview, send, schedule), a menu table, the weekly clerk routine, a troubleshooting table quoting the exact on-screen error messages, six common questions (power cuts, the log, a missing summary, changing managers or send time, moving PCs, leaving Excel open) and a privacy note. Placeholder support contacts in the repository; `--support-phone` and `--support-email` put real ones into the packaged copy only.
+  - **Allow-list delivery ZIP:** `package_delivery.py` copies only the 7 listed files into `nova-highlands-weekly-digest-delivery/weekly_digest/`, adds a blank `weekly_operations_template.csv` whose header comes from the core's own column list, and can place an optional walkthrough video and invoice PDF at the bundle root. A second guard blocks `config.env`, `.env`, `*.log*`, `digest_state.json`, `digest.lock`, `digest_preview*.html`, `.pyc` and `__pycache__` from ever entering the ZIP.
+  - **Secret scan before the ZIP exists:** every shipped text file is searched for a real-shaped Anthropic key and for the API key, Gmail address and App Password in the developer's own `config.env` (read with the digest's UTF-8 / UTF-16 / Windows-1252 reader). One hit stops the build and removes the half-built folder. The values themselves are never printed.
+  - **Atomic ZIP:** written to a temp file and swapped in with `os.replace`; if the old ZIP is open in File Explorer or attached to a mail draft, a timestamped copy is saved and the console says so. No `.tmp` file is left behind.
+  - **Native Excel input (`openpyxl`):** `DATA_PATH` can now be an `.xlsx` workbook, a CSV, or a folder holding both, so the farm clerk types straight into Excel instead of exporting a CSV every week. `load_excel_file()` opens the workbook read-only with cached formula results, always closes it (so Windows never keeps the clerk's file locked), turns each Excel cell into the same text a CSV would hold (real Excel dates, typed `YYYY-MM-DD` or `DD/MM/YYYY` dates, whole numbers, and floating-point noise such as `232.49999999999997` trimmed before `Decimal`), and hands the rows to the same validation code the CSV uses. An optional `EXCEL_SHEET` setting picks the tab (blank = the first worksheet). Excel's `~$` lock files are skipped in folder runs; old `.xls`/`.xlsb` files, password-protected workbooks, damaged or half-downloaded files, a missing tab, and formulas that were never saved in Excel each stop with a plain-English fix.
+  - **Excel templates in the ZIP:** the packager also writes a blank `weekly_operations_template.xlsx` (bold, frozen header row from `core.CSV_COLUMNS`) and a ready-to-test `sample_weekly_operations.xlsx` built from the sample CSV with real Excel dates and numbers. The secret scan reads inside each workbook's XML parts, and `~$` / `.~lock.` files are on the block list.
+  - **A sample that is current on the day it is opened:** the repository sample stays fixed at 9 to 22 November 2026 because every self-test depends on it. `--sample-week-ending 2026-11-29` (any Sunday) moves the dates in the packaged CSV and Excel samples by whole weeks, so a tester who unzips on the following Monday and presses `2` sees a full report for that week instead of "No data received". Moving by whole weeks keeps every weekday, headcount, total (KES 1,432,656), the 4 flags and the 2 planted bad rows exactly the same. The packaged `config.env.example` also reads `sample_weekly_operations.xlsx`, so the first run tests the Excel path with no editing; the repository copy still reads the CSV.
+  - **46-check offline self-test:** all 30 Day 32 + Day 33 checks (counted from their output; the run fails if none ran) plus 7 packaging checks, 8 Excel checks and 1 dated-sample check, with real SMTP connections and real Anthropic clients blocked throughout.
+
 ### Weekly KPI Core Engine Notes (Day 32)
 
 **Why the core is built before the email:** the email, the scheduler and the setup guide all only carry numbers. If the numbers are wrong, everything after them is wrong faster. Day 32 proves the numbers first: two sample weeks load, every rule in the data contract has a test row that triggers it, and the KPIs match a hand calculation to the shilling.
@@ -620,6 +632,52 @@ Week 7 builds one realistic client engagement end to end: the core engine on Day
 - **Runtime files are ignored by Git:** `week7/config.env`, `week7/config.env.txt`, `week7/digest.log*`, `week7/digest_state.json`, `week7/digest.lock` and `week7/digest_preview*.html`.
 
 **Status:** Day 33 digest complete; 30/30 self-test checks pass with no API or SMTP calls. Day 34 covers the client setup guide and live install.
+
+### Delivery Package Notes (Day 34)
+
+**Why an allow-list and not a "skip the secrets" list:** a skip list only blocks the dangers someone thought of. The week7 folder on the developer PC holds a live `config.env`, logs, a state file and a preview with real farm numbers. An allow-list ships the 7 named files and nothing else, the way a courier packs from the delivery note rather than emptying the warehouse shelf into the van. The block list stays as a second check on the way into the ZIP.
+
+**Why the files are also scanned inside:** a file name can be safe while its contents are not. If an API key is pasted into `config.env.example` while testing, an allow-list happily ships it. The scan reads each shipped file and compares it with the real-key pattern and with the developer's own `config.env` values, so the one mistake that would cost money and trust stops the build.
+
+**Why the launcher repairs a half-installed environment:** on a farm office PC the first install often runs on a mobile data bundle. If the connection drops halfway, the `venv` folder exists but the packages do not, and a launcher that only checks "does the folder exist" opens the menu and crashes on the first press. Checking that `anthropic`, `dotenv` and `openpyxl` actually import, and installing again if not, turns that into a one-minute retry instead of a support call. The same check upgrades a client who installed before Excel support was added: the next double-click installs `openpyxl` on its own.
+
+**Why Python 3.13 is asked for first:** the py launcher picks the newest installed Python by default. On Windows 11 with Smart App Control, a very new Python can have its compiled packages blocked. Asking for 3.13 first, then any 3.10+, keeps a fresh client install on the version this tool is tested on.
+
+**Why the guide quotes the exact error text:** the farm admin will search the guide for what is on the screen, not for a technical cause. Each troubleshooting row starts with the message the tool really prints, and the packager self-test checks that every flag `run.bat` calls is a real digest option and that the guide has no unclosed code block.
+
+**What it costs to run:** packaging makes no API or email calls. The delivered tool's running cost is unchanged from Day 33: about KES 0.07 per weekly email.
+
+**Technical notes**
+
+- **No logic copied:** the packager imports `weekly_livestock_core` and `weekly_livestock_digest`; the CSV and Excel template headers are `core.CSV_COLUMNS`, the self-test reuses `digest.run_self_test()` and `digest._CountingStream`, and the secret scan reads `config.env` with `digest.read_config_text()`.
+- **Clean rebuilds:** the staging folder is deleted and rebuilt on every run, and files are copied without their read-only flags or timestamps, so a previous build can never block or leak into the next one. If Windows refuses to delete the old build because a File Explorer window, terminal or `run.bat` is open inside it, the packager names the folder and says what to close instead of printing a bare `[WinError 5]`. A read-only flag on an old build folder (which sync tools and Explorer folder customisation can set) is cleared automatically before deleting.
+- **ZIP layout:** `nova-highlands-weekly-digest-delivery/weekly_digest/` (10 files: the 7 app files, the CSV and Excel templates, and the Excel sample) plus optional `walkthrough.mp4` and invoice PDF at the top level. The client extracts once and double-clicks `weekly_digest\run.bat`.
+- **Package versions:** `week7/requirements.txt` allows `anthropic` 2.x, `python-dotenv` 1.x and `openpyxl` 3.x (3.1 or newer) only, so a reinstall on the client PC a year from now cannot pull a breaking major release. `openpyxl` is pure Python, so Smart App Control has no compiled file to block.
+- **Ignored by Git:** `week7/delivery_build/`, `week7/venv/`, `week7/*.zip`, `week7/*.mp4` and `week7/invoice*.pdf`.
+
+**Why the sample dates move but the repository sample does not:** the tool reports the last complete week before today. A sample dated two weeks ago looks broken to a tester ("No data received") even though the tool is doing exactly what it should on a real farm. Shifting the packaged copy is like printing today's date on a demo receipt: the sums are identical, only the date changes. The repository copy stays fixed so the tests always check the same hand-calculated numbers.
+
+**Status:** Day 34 delivery package complete with native Excel input and a dated sample option; 46/46 self-test checks pass (30 core + digest, 7 packaging, 8 Excel, 1 dated sample) with no API or SMTP calls.
+
+### Excel Input Notes (Day 34)
+
+**Why Excel and not only CSV:** a farm clerk already keeps the daily sheet in Excel. Asking them to "Save As CSV UTF-8" every Sunday is the step that gets skipped, done into the wrong folder, or done with the semicolon setting that breaks the columns. Reading the `.xlsx` directly removes that step, the way a bank that accepts the M-Pesa statement as it is saves the customer from retyping it into a form.
+
+**Why the Excel reader feeds the CSV rules instead of having its own:** two sets of rules drift apart. A rule added to one (for example, "a headcount cannot be a fraction") would quietly be missing from the other, and the same farm could get different numbers depending on how the clerk saved the file. `load_excel_file()` only translates each cell into the text a CSV would hold and passes it to `_validate_rows()`, the one place rows are judged. The self-test proves the point: the Excel sample and the CSV sample give byte-for-byte the same KPI JSON, to the shilling.
+
+**Why float noise is trimmed before `Decimal`:** Excel stores `232.5` as a binary floating-point number, and a calculated cell can come back as `232.49999999999997` or a headcount of `240.00000000001`. Passed straight to `Decimal`, the headcount would be rejected as "not a whole number". The reader rounds every float to 9 decimal places first, far finer than any shilling or kilogram, so real values survive and the noise does not.
+
+**Why an unsaved formula is rejected rather than read as blank:** the tool reads the result Excel saved with each formula, not the formula itself. A workbook built by another program and never opened in Excel has formulas with no saved result. Reported as "feed_cost_kes is blank", the clerk would look at a cell that clearly holds `=I2*70` and be confused. The reader checks, only when a required cell is empty, whether a formula is hiding there, and says "open the file in Excel and press Save".
+
+**Why the workbook is always closed:** in read-only mode `openpyxl` keeps the file handle open until it is closed. On Windows an open handle can stop the clerk from saving or Google Drive from syncing the workbook. `wb.close()` sits in a `finally` block, so even a damaged sheet that fails halfway through reading releases the file.
+
+**Technical notes**
+
+- **What is read:** `.xlsx` and `.xlsm` (case-insensitive, so `REPORT.XLSX` works), one level deep in a folder, sorted by name, merged with any CSVs in the same folder. Duplicated date and section rows across files are excluded as before, whichever format each copy came from.
+- **Sheet choice:** `EXCEL_SHEET` in `config.env` (or `--sheet` on the core command line). Blank reads the first worksheet; a name is matched exactly, then ignoring case and spaces; a missing name lists the tabs that exist. The setting applies to every workbook in the run and is restored after it, like the other `apply_core_config()` values.
+- **What is refused, and how:** `~$` lock files are skipped in folders and refused by name; `.xls` and `.xlsb` (whether named that way or renamed to `.xlsx`, recognised by the old file signature) get "Save As .xlsx"; a password-protected workbook (an encrypted container with an `EncryptionInfo` part) gets the steps to remove the password; a damaged or half-synced file gets "it may be damaged or only half-downloaded". All are `InputError`s, so the digest's existing error handling and exit codes apply unchanged.
+- **Line numbers:** rejected rows from a workbook are listed by the Excel row number the clerk sees on the left of the sheet.
+- **openpyxl is imported only when a workbook is read:** a CSV-only install keeps working even if `openpyxl` is missing, and a workbook without it gets "double-click run.bat to install it".
 
 ---
 
@@ -669,8 +727,9 @@ Week 7 builds one realistic client engagement end to end: the core engine on Day
    python week7/weekly_livestock_core.py --self-test
    python week7/weekly_livestock_digest.py --self-test
    python week7/weekly_livestock_digest.py --check-config
+   python week7/package_delivery.py --self-test
    ```
-   Day 28 reads its own `week6/day28_complaint_responder/config.env` (copy it from `config.env.example`), not the root `.env`. Day 30 reads its own `week6/day30_ai_assistant/.env` (copy it from `.env.example`, or let `run.bat` do it). Day 33 reads its own `week7/config.env` (copy it from `week7/config.env.example`).
+   Day 28 reads its own `week6/day28_complaint_responder/config.env` (copy it from `config.env.example`), not the root `.env`. Day 30 reads its own `week6/day30_ai_assistant/.env` (copy it from `.env.example`, or let `run.bat` do it). Day 33 reads its own `week7/config.env` (copy it from `week7/config.env.example`). On a client PC, the Day 34 `week7/run.bat` creates it on the first double-click. Week 7 reads Excel workbooks with `openpyxl`, which is in both `requirements.txt` files.
 
 ---
 
@@ -1129,7 +1188,8 @@ python week7/weekly_livestock_core.py --self-test                               
 python week7/weekly_livestock_core.py --week-ending 2026-11-22 --dry-run           # KPI report only, Claude not called
 python week7/weekly_livestock_core.py --week-ending 2026-11-22 --dry-run --show-json   # plus the exact JSON Claude would receive
 python week7/weekly_livestock_core.py --week-ending 2026-11-22                     # one live summary (about KES 0.05 to 0.09)
-python week7/weekly_livestock_core.py --csv D:\FarmData                            # merge every CSV in a folder, last complete week
+python week7/weekly_livestock_core.py --csv D:\FarmData                            # merge every CSV and .xlsx in a folder, last complete week
+python week7/weekly_livestock_core.py --csv D:\FarmData\farm_records.xlsx --sheet "Daily Records" --week-ending 2026-11-22 --dry-run   # one workbook, one tab
 ```
 Without `--week-ending`, the tool reports the last complete Monday-to-Sunday week before today, so the sample file only matches that default in the week it was dated for; later runs correctly say "No data received".
 
@@ -1174,13 +1234,14 @@ python week7\weekly_livestock_digest.py --install-task                          
 python week7\weekly_livestock_digest.py --status                                   # last send and last 5 log lines
 python week7\weekly_livestock_digest.py --uninstall-task                           # remove the scheduled task
 ```
-Other options: `--csv D:\FarmData` overrides `DATA_PATH`, `--time 8am` overrides `SCHEDULE_TIME` for one run, `--config` points at another settings file. On Linux/macOS use forward slashes and `cp` instead of `Copy-Item`.
+Other options: `--csv D:\FarmData` overrides `DATA_PATH` (CSV files, `.xlsx` workbooks or a folder of either), `--time 8am` overrides `SCHEDULE_TIME` for one run, `--config` points at another settings file. On Linux/macOS use forward slashes and `cp` instead of `Copy-Item`.
 
 **Day 33 Example Output (`--check-config`, then `--dry-run`):**
 ```text
 [OK] Configuration valid for 'Nova Highlands Livestock Ltd'.
      Sections   : BREEDING, FARROWING, WEANER, GROWER
      Data Path  : C:\...\week7\sample_weekly_operations.csv
+     Excel Sheet: (first worksheet)
      Recipients : 3 manager(s)
      Schedule   : Mondays at 07:00 EAT
 [DRY_RUN] Preview saved to 'C:\...\week7\digest_preview.html'. No email sent (--dry-run).
@@ -1205,6 +1266,79 @@ Please fix the following setting(s) in config.env:
 ```
 *(Counts, status, model, tokens and KES API cost only. No herd or feed figures, email addresses or summary text.)*
 
+### Running Week 7 Delivery Package (Day 34)
+```powershell
+# Day 34: test everything offline, build the client ZIP, then check it
+python week7\package_delivery.py --self-test                                       # 46 checks: 30 core + digest, 7 packaging, 8 Excel, 1 dated sample; no API or SMTP calls
+python week7\package_delivery.py --sample-week-ending 2026-11-29                   # packaged samples end on Sunday 29 Nov, so a Monday 30 Nov test shows 2026-W48
+python week7\package_delivery.py --support-phone "+254 7XX XXX XXX" --support-email you@yourdomain.co.ke   # real contacts in the packaged guide only
+python week7\package_delivery.py                                                   # builds week7\delivery_build\nova-highlands-weekly-digest-delivery.zip
+python week7\package_delivery.py --walkthrough walkthrough.mp4 --invoice invoice.pdf   # same, with the walkthrough video and invoice at the top level
+python week7\package_delivery.py --output-dir D:\ClientDeliveries                  # build somewhere else (for example a USB drive)
+```
+On the farm PC: right-click the ZIP, **Properties > Unblock**, **Extract All...**, then double-click `weekly_digest\run.bat`. The packaged settings file already reads `sample_weekly_operations.xlsx`, so the first preview tests the Excel path.
+
+**Day 34 Example Output (`--self-test`, last lines):**
+```text
+[PASS] 30 Privacy sweep: digest.log + every digest_state.json hold no emails, figures, names or summary text
+========================================================================
+   ALL 30 CHECKS PASSED (14 core + 16 digest = 30/30)
+========================================================================
+
+========================================================================
+   WEEK 7 DAY 34 DELIVERY PACKAGER CHECKS (zero real API/SMTP calls)
+========================================================================
+[PASS] 31 Delivery ZIP holds exactly the 7 manifest files + CSV/XLSX templates + XLSX sample; run.bat is CRLF
+[PASS] 32 Secret & runtime leak guard: config.env, logs, state, locks (incl. Excel ~$) and previews excluded
+[PASS] 33 Optional walkthrough & invoice placed at bundle root; missing file fails clearly
+[PASS] 34 Locked ZIP saves timestamped fallback cleanly with zero .tmp files left behind
+[PASS] 35 Content scan blocks real-looking API key and local config.env values (UTF-16 config read)
+[PASS] 36 Blank CSV template uses core.CSV_COLUMNS and loads cleanly in the real CSV loader
+[PASS] 37 Real week7 files: manifest complete, run.bat flags valid, README fences closed, no secrets
+[PASS] 38 Excel sample: KPI JSON identical to the CSV (KES 1,432,656), same rejected rows; file not locked after read
+[PASS] 39 Native Excel cells: datetime/date/DD-MM text dates, float noise trimmed, Decimal kept; TRUE and blank rejected
+[PASS] 40 Unsaved formula cell rejected as 'formula with no saved result'; blank cell still 'is blank'
+[PASS] 41 '~$' Excel lock file skipped in folder runs, refused by name, and blocked from the ZIP
+[PASS] 42 Mixed CSV + .XLSX folder merges to identical KPI JSON; a row repeated across formats is excluded
+[PASS] 43 Missing, corrupt, .xls (direct, in folder, renamed) and password-protected workbooks give clear errors
+[PASS] 44 Sheet choice: first sheet by default, EXCEL_SHEET any case, missing tab lists tabs; config applied then restored
+[PASS] 45 Blank .xlsx template loads cleanly with core.CSV_COLUMNS; secret scan reads inside .xlsx files
+[PASS] 46 --sample-week-ending 2026-11-29: CSV + XLSX samples give 2026-W48 on 30 Nov with KES 1,432,656, same 4 flags and 2 bad rows; packaged config reads the .xlsx; repo files untouched
+========================================================================
+   ALL 46 CHECKS PASSED (30 core+digest + 16 packager = 46/46)
+========================================================================
+```
+
+**Day 34 Example Output (build):**
+```text
+[PACKAGED] Delivery folder : C:\...\week7\delivery_build\nova-highlands-weekly-digest-delivery
+[PACKAGED] Delivery ZIP    : C:\...\week7\delivery_build\nova-highlands-weekly-digest-delivery.zip
+[PACKAGED] Sample data     : 2026-11-16 to 2026-11-29 (latest week 2026-W48); config.env.example reads sample_weekly_operations.xlsx
+[PACKAGED] Files included  : 10
+  - nova-highlands-weekly-digest-delivery/weekly_digest/config.env.example
+  - nova-highlands-weekly-digest-delivery/weekly_digest/README.md
+  - nova-highlands-weekly-digest-delivery/weekly_digest/requirements.txt
+  - nova-highlands-weekly-digest-delivery/weekly_digest/run.bat
+  - nova-highlands-weekly-digest-delivery/weekly_digest/sample_weekly_operations.csv
+  - nova-highlands-weekly-digest-delivery/weekly_digest/sample_weekly_operations.xlsx
+  - nova-highlands-weekly-digest-delivery/weekly_digest/weekly_livestock_core.py
+  - nova-highlands-weekly-digest-delivery/weekly_digest/weekly_livestock_digest.py
+  - nova-highlands-weekly-digest-delivery/weekly_digest/weekly_operations_template.csv
+  - nova-highlands-weekly-digest-delivery/weekly_digest/weekly_operations_template.xlsx
+```
+
+**Day 34 Example Blocked Build (a real key pasted into `config.env.example`):**
+```text
+[ERROR] Refusing to package; secret found in shipped file(s):
+  - config.env.example: contains a real-looking Anthropic API key
+```
+
+**Day 34 Example Excel Errors (what the farm admin sees):**
+```text
+[ERROR] 'farm_records.xls' is an older Excel format this tool cannot read. Open it in Excel, choose File > Save As > 'Excel Workbook (*.xlsx)', and use the new .xlsx file.
+[ERROR] 'sample_weekly_operations.xlsx' has no sheet named 'Nope'. Sheets found: 'Daily Records'. Fix EXCEL_SHEET in config.env (leave it blank to use the first sheet).
+```
+
 
 ---
 
@@ -1226,4 +1360,4 @@ Please fix the following setting(s) in config.env:
 | **`day28_complaint_responder/` (Week 6, Day 28)** | Courier Companies, E-Commerce Shops, Airbnbs, Veterinary Clinics, Restaurants & Hardware Depots (1 to 20 staff) | **KES 35,000** (one-off setup) | **KES 4,500 / month** | The Week 4 responder as an installable package on the client's own PC and Anthropic account. Setup covers installing Python and the package, writing `config.env` with the client's real refund and escalation policy, testing 10 of their real past complaints with the owner, and training front-desk staff. Retainer covers model updates when models are released or retired, policy and tone tuning, monthly log checks, and up to 2,500 drafts a month (about KES 0.02 to 0.05 each on Haiku 5.5, so even 2,500 drafts cost under KES 125). Saves 10 to 15 minutes per difficult complaint (about 12 supervisor hours a month at 15 a week) and prevents the defensive reply or unapproved refund that loses a regular customer. |
 | **`day29_testing_and_reliability.py` (Week 6, Day 29)** | Any SME running an AI tool for customers: Agro-Dealers & Grain Stores, Courier Companies, Clinics, SACCOs, E-Commerce Shops (including existing Day 20, 26, 27 and 28 clients) | **KES 18,000 – 25,000** (one-off setup) | **KES 3,000 / month** | Reliability hardening and an automated QA suite for an AI tool the client already uses. Setup covers adding input checks, 1/2/4-second backoff, model fallback, blank-reply guards and a privacy-safe log to their tool, and building an edge-case suite from 10 to 20 of their own real messages (Swahili, Sheng, M-Pesa codes, pasted spreadsheets); the upper end covers a multi-user web tool. Retainer covers re-running the suite after every model or prompt change and monthly, reviewing the log for retries, rejections and cost, and adding new cases when something odd turns up. Prevents the failures customers notice: a blank reply sent to a buyer, a frozen screen during a Safaricom or KPLC outage, or a customer's phone number left in a log file. One lost bulk order of maize or feed covers the year. |
 | **`day30_ai_assistant/` (Week 6 Capstone, Day 30)** | Agro-Vets & Feed Distributors, Veterinary Clinics, Hardware Depots & Wholesale Suppliers (1 to 30 staff) | **KES 45,000 – 65,000** (one-off setup) | **KES 6,500 / month** | 24/7 customer support assistant grounded in the client's own price list, delivery and payment policies and FAQ, with source citations, English, Swahili and Sheng replies, and a duty-vet referral for sick-animal questions. Setup covers collecting and cleaning the client's real catalog, M-Pesa details, delivery zones and FAQs into `docs/`, branding, testing 20 to 30 of their real customer questions with the owner, and either a double-click install on the shop PC or a Render deployment with a custom domain; the upper end covers PDF or Word price lists, multiple branches or a website embed. Retainer covers hosting, the Claude API cost (about KES 0.03 to 0.08 per answer, so even 3,000 questions a month stay under KES 250), updating prices and policies in the documents whenever they change, monthly log review for unanswered questions, and model updates. Takes 30 to 60 repetitive calls and WhatsApps a day off the counter staff (2 to 3 staff hours a day) and stops wrong prices being quoted; one extra bulk feed order captured after hours covers the month. |
-| **`week7/` Weekly Livestock Production & Feed Cost AI Executive Digest (Week 7 Client Project, Days 32 to 35)** | Commercial Pig, Dairy & Poultry Units, Breeding & Grower Farms, Feedlots (3 to 6 sections, 2 to 5 managers) | **KES 30,000** (one-off build, 50% deposit / 50% on handover, 30-day warranty) | **KES 4,000 / month** (optional) | Monday 7:00 AM email that turns daily section headcount, mortality and feed records into exact KPIs, week-on-week changes and threshold alerts, with a short AI management summary checked figure-by-figure against the computed numbers. Setup covers agreeing the CSV columns and alert thresholds with the farm manager and vet, configuring recipients and Gmail, installing the scheduled task on the office PC, and a live handover. Retainer covers API usage up to KES 100 a month (actual cost is under KES 1), a monthly log check, re-testing after model updates, threshold tuning and up to 1 hour of small changes a month. Saves about 10 supervisor hours a month, but is priced on loss prevention: a feed-use problem or mortality cluster caught one week earlier on a commercial unit is worth more than the whole build. |
+| **`week7/` Weekly Livestock Production & Feed Cost AI Executive Digest (Week 7 Client Project, Days 32 to 35)** | Commercial Pig, Dairy & Poultry Units, Breeding & Grower Farms, Feedlots (3 to 6 sections, 2 to 5 managers) | **KES 30,000** (one-off build, 50% deposit / 50% on handover, 30-day warranty) | **KES 4,000 / month** (optional) | Monday 7:00 AM email that turns daily section headcount, mortality and feed records into exact KPIs, week-on-week changes and threshold alerts, with a short AI management summary checked figure-by-figure against the computed numbers. Setup covers agreeing the Excel/CSV columns and alert thresholds with the farm manager and vet, configuring recipients and Gmail, installing the scheduled task on the office PC, and a live handover. Retainer covers API usage up to KES 100 a month (actual cost is under KES 1), a monthly log check, re-testing after model updates, threshold tuning and up to 1 hour of small changes a month. Saves about 10 supervisor hours a month, but is priced on loss prevention: a feed-use problem or mortality cluster caught one week earlier on a commercial unit is worth more than the whole build. |
